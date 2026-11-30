@@ -37,7 +37,7 @@ const panelPayload = () => {
   const menu = new StringSelectMenuBuilder().setCustomId('ticket_create').setPlaceholder('Kies een categorie...')
     .addOptions(config.ticketTypes.map((t) => ({ label: t.label, value: t.key, description: t.description, emoji: t.emoji })));
   const list = config.ticketTypes.map((t) => `> ${t.emoji} **${t.label}** — ${t.description}`).join('\n');
-  const e = embed(theme.title(theme.E.ticket, 'Tickets • Hulp van de Kroonwachters'),
+  const e = embed(theme.title(theme.E.ticket, 'Tickets'),
     `${theme.LINE}\nHulp nodig, een vraag of iets te melden? Open hieronder een ticket en een staff-lid helpt je zo snel mogelijk.\n${theme.LINE}\n\n${list}\n\n${theme.E.moon} *Eén ticket per persoon tegelijk. Misbruik kan leiden tot een sanctie.*`, G)
     .setFooter({ text: `${config.footerText} • ${theme.TAGLINE}`, ...(theme.logoUrl() ? { iconURL: theme.logoUrl() } : {}) });
   return theme.brandify({ embeds: [e], components: [new ActionRowBuilder().addComponents(menu)] }, { logo: true, banner: true });
