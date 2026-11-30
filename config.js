@@ -113,6 +113,7 @@ module.exports = {
     welkom: '1577026787198898278',        // 👋 welkom
     leave: '1577026787198898280',         // 🏃‍♂️ leave: bericht als iemand de server verlaat
     regels: '1577026787198898279',        // 📜 regels
+    tickets: '1577055443623088329',       // 📬 tickets: hier plaatst de bot zelf het ticketpaneel (bij het opstarten)
     ticketLogs: '1577040955427786882',    // transcripts van gesloten tickets (in bot-logs)
     changelog: '',     // bot-updates
     antinuke: '',      // meldingen van de anti-nuke (leeg = logs)
