@@ -1,8 +1,9 @@
-const { SlashCommandBuilder, ChannelType, PermissionFlagsBits: P } = require('discord.js');
+const { SlashCommandBuilder, ChannelType, PermissionFlagsBits: P, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const config = require('../config');
 const theme = require('../theme');
 const gw = require('../giveaway');
-const { E, embed } = require('../utils');
+const { E, embed, hasLevel } = require('../utils');
+const db = require('../db');
 
 const commands = [];
 const components = [];
@@ -108,4 +109,130 @@ commands.push({
 components.push({ match: (id) => id.startsWith('gw_join:'), execute: (i) => gw.onJoin(i) });
 components.push({ match: (id) => id.startsWith('gw_leave:'), execute: (i) => gw.onLeave(i) });
 
-module.exports = { commands, components };
+// Vast beheerpaneel in het giveaway-kanaal. De verwijzing wordt in data.json bewaard.
+const PANEL_KEY = 'giveawayManager';
+function panelPayload() {
+  const e = embed('🎉 Giveaway Manager • Nexst Chapter',
+    'Beheer hier de giveaways van de server. Kies een actie via de knoppen hieronder.\n\n' +
+    '🟢 **Starten** — maak een nieuwe giveaway aan\n' +
+    '✏️ **Wijzigen** — pas prijs, looptijd of aantal winnaars aan\n' +
+    '⏹️ **Beëindigen** — trek direct de winnaars\n' +
+    '🚫 **Annuleren** — stop zonder winnaars te trekken\n' +
+    '🔁 **Herloten** — trek nieuwe winnaars voor een afgelopen giveaway\n\n' +
+    '*Alleen leden met de ingestelde giveaway-beheerrechten kunnen deze knoppen gebruiken.*', theme.COLORS.primary);
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('gwpanel:start').setLabel('Starten').setEmoji('🎉').setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId('gwpanel:edit').setLabel('Wijzigen').setEmoji('✏️').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('gwpanel:end').setLabel('Beëindigen').setEmoji('⏹️').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('gwpanel:cancel').setLabel('Annuleren').setEmoji('🚫').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId('gwpanel:reroll').setLabel('Herloten').setEmoji('🔁').setStyle(ButtonStyle.Secondary),
+  );
+  return { embeds: [e], components: [row] };
+}
+async function ensurePanel(client) {
+  if (!config.channels.giveaway || !gw.CFG().enabled) return;
+  const ch = await client.channels.fetch(config.channels.giveaway).catch(() => null);
+  if (!ch?.isTextBased?.() || !ch.messages) return;
+  const saved = db.data.panels?.[PANEL_KEY];
+  if (saved?.channelId === ch.id) {
+    const old = await ch.messages.fetch(saved.messageId).catch(() => null);
+    if (old) { await old.edit(panelPayload()).catch(() => {}); return old; }
+  }
+  const msg = await ch.send(panelPayload());
+  db.setPanel(PANEL_KEY, { channelId: ch.id, messageId: msg.id });
+  return msg;
+}
+const activeFor = (i) => Object.values(gw.store()).filter((g) => g.guildId === i.guildId && g.messageId && !g.ended && !g.cancelled).sort((a,b) => b.createdAt-a.createdAt);
+const endedFor = (i) => Object.values(gw.store()).filter((g) => g.guildId === i.guildId && g.messageId && g.ended && !g.cancelled).sort((a,b) => b.endedAt-a.endedAt);
+const panelReply = (i, title, text, color = theme.COLORS.primary) => i.reply({ embeds: [embed(title, text, color).setTimestamp(null)], flags: E });
+function pickRow(list, action) {
+  const opts = list.slice(0,25).map((g) => ({ label: g.prize.slice(0,100), description: `${gw.count(g)} deelnemers • ${g.ended ? 'afgelopen' : `eindigt ${gw.ts(g.endsAt,'R')}`}`.slice(0,100), value: g.id }));
+  return new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`gwpanel:pick:${action}`).setPlaceholder('Selecteer de giveaway').addOptions(opts));
+}
+function startModal() {
+  return new ModalBuilder().setCustomId('gwpanel:modal:start').setTitle('Nieuwe giveaway').addComponents(
+    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('prize').setLabel('Wat kunnen leden winnen?').setStyle(TextInputStyle.Short).setMaxLength(100).setRequired(true)),
+    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('duration').setLabel('Looptijd (bijv. 30m, 2h, 1d)').setStyle(TextInputStyle.Short).setMaxLength(20).setRequired(true)),
+    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('winners').setLabel('Aantal winnaars (standaard 1)').setStyle(TextInputStyle.Short).setMaxLength(2).setRequired(false).setPlaceholder('1')),
+    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('description').setLabel('Omschrijving (optioneel)').setStyle(TextInputStyle.Paragraph).setMaxLength(300).setRequired(false)),
+  );
+}
+function editModal(g) {
+  return new ModalBuilder().setCustomId(`gwpanel:modal:edit:${g.id}`).setTitle('Giveaway wijzigen').addComponents(
+    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('prize').setLabel('Nieuwe prijs').setStyle(TextInputStyle.Short).setMaxLength(100).setRequired(false).setValue(g.prize)),
+    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('duration').setLabel('Nieuwe looptijd vanaf nu (bijv. 2h)').setStyle(TextInputStyle.Short).setMaxLength(20).setRequired(false).setPlaceholder('Leeg laten = ongewijzigd')),
+    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('winners').setLabel('Aantal winnaars').setStyle(TextInputStyle.Short).setMaxLength(2).setRequired(false).setValue(String(g.winners))),
+    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('description').setLabel('Nieuwe omschrijving').setStyle(TextInputStyle.Paragraph).setMaxLength(300).setRequired(false).setValue(g.description || '')),
+  );
+}
+async function panelHandler(i, client) {
+  if (!i.inGuild() || !hasLevel(i.member, gw.CFG().level)) return panelReply(i, '⛔ Geen toegang', 'Je hebt geen rechten om giveaways te beheren.', theme.COLORS.danger);
+  const id = i.customId;
+  if (id === 'gwpanel:start') return i.showModal(startModal());
+  if (['gwpanel:edit','gwpanel:end','gwpanel:cancel'].includes(id)) {
+    const list = activeFor(i);
+    if (!list.length) return panelReply(i, 'Geen actieve giveaways', 'Er zijn op dit moment geen giveaways om te beheren.', theme.COLORS.muted);
+    const action = id.split(':')[1];
+    return i.reply({ content: 'Kies de giveaway die je wilt beheren:', components: [pickRow(list, action)], flags: E });
+  }
+  if (id === 'gwpanel:reroll') {
+    const list = endedFor(i);
+    if (!list.length) return panelReply(i, 'Geen afgelopen giveaways', 'Er zijn geen afgelopen giveaways die opnieuw geloot kunnen worden.', theme.COLORS.muted);
+    return i.reply({ content: 'Kies de giveaway waarvoor je opnieuw wilt loten:', components: [pickRow(list, 'reroll')], flags: E });
+  }
+  if (id.startsWith('gwpanel:pick:')) {
+    const action = id.split(':')[2]; const g = gw.store()[i.values[0]];
+    if (!g || g.guildId !== i.guildId) return panelReply(i, 'Niet gevonden', 'Deze giveaway bestaat niet meer.', theme.COLORS.warn);
+    if (action === 'edit') {
+      if (g.ended || g.cancelled) return panelReply(i, 'Niet mogelijk', 'Alleen lopende giveaways kunnen worden gewijzigd.', theme.COLORS.warn);
+      return i.showModal(editModal(g));
+    }
+    await i.deferReply({ flags: E });
+    if (action === 'end') {
+      const winners = await gw.finish(client, g);
+      return i.editReply({ embeds: [embed('🎊 Giveaway beëindigd', `**${g.prize}** is beëindigd. ${winners?.length ? `Winnaars: ${gw.mentions(winners)}` : 'Er waren geen deelnemers.'}`, theme.COLORS.primary)] });
+    }
+    if (action === 'cancel') {
+      await gw.cancel(client, g);
+      return i.editReply({ embeds: [embed('🚫 Giveaway geannuleerd', `**${g.prize}** is gestopt zonder winnaars te trekken.`, theme.COLORS.muted)] });
+    }
+    if (action === 'reroll') {
+      const winners = await gw.reroll(client, g);
+      return i.editReply({ embeds: [embed('🔁 Giveaway herloot', winners.length ? `Nieuwe winnaar(s): ${gw.mentions(winners)}` : 'Er zijn geen andere deelnemers beschikbaar.', theme.COLORS.primary)] });
+    }
+  }
+  if (id === 'gwpanel:modal:start') {
+    const durationMs = gw.parseDuration(i.fields.getTextInputValue('duration'));
+    const c = gw.CFG();
+    if (!durationMs || durationMs < c.minDuration || durationMs > c.maxDuration) return panelReply(i, 'Ongeldige looptijd', `Gebruik bijvoorbeeld 30m, 2h of 1d. De toegestane duur is ${gw.fmtDuration(c.minDuration)} t/m ${gw.fmtDuration(c.maxDuration)}.`, theme.COLORS.warn);
+    const prize = i.fields.getTextInputValue('prize').trim();
+    const n = Number(i.fields.getTextInputValue('winners') || 1);
+    if (!Number.isInteger(n) || n < 1 || n > c.maxWinners) return panelReply(i, 'Ongeldig aantal winnaars', `Kies een getal tussen 1 en ${c.maxWinners}.`, theme.COLORS.warn);
+    await i.deferReply({ flags: E });
+    const ch = await client.channels.fetch(config.channels.giveaway).catch(() => null);
+    if (!ch) return i.editReply('Het ingestelde giveaway-kanaal is niet bereikbaar.');
+    const g = await gw.start(client, ch, { prize, description: i.fields.getTextInputValue('description').trim(), winners: n, durationMs, hostId: i.user.id });
+    return i.editReply({ embeds: [embed('🎉 Giveaway gestart', `**${g.prize}** staat in ${ch}.\nEindigt ${gw.ts(g.endsAt,'R')} • [Naar giveaway](${gw.link(g)})`, theme.COLORS.primary)] });
+  }
+  if (id.startsWith('gwpanel:modal:edit:')) {
+    const g = gw.store()[id.split(':')[3]];
+    if (!g || g.ended || g.cancelled) return panelReply(i, 'Niet meer beschikbaar', 'Deze giveaway kan niet meer worden gewijzigd.', theme.COLORS.warn);
+    const prize = i.fields.getTextInputValue('prize').trim();
+    const duration = i.fields.getTextInputValue('duration').trim();
+    const winnersRaw = i.fields.getTextInputValue('winners').trim();
+    const desc = i.fields.getTextInputValue('description').trim();
+    if (duration) {
+      const ms = gw.parseDuration(duration); const c = gw.CFG();
+      if (!ms || ms < c.minDuration || ms > c.maxDuration) return panelReply(i, 'Ongeldige looptijd', `Gebruik een duur tussen ${gw.fmtDuration(c.minDuration)} en ${gw.fmtDuration(c.maxDuration)}.`, theme.COLORS.warn);
+      g.endsAt = Date.now() + ms;
+    }
+    if (winnersRaw) { const n = Number(winnersRaw); if (!Number.isInteger(n) || n < 1 || n > gw.CFG().maxWinners) return panelReply(i, 'Ongeldig aantal winnaars', `Kies 1 t/m ${gw.CFG().maxWinners}.`, theme.COLORS.warn); g.winners = n; }
+    if (prize) g.prize = prize;
+    g.description = desc; db.save();
+    await (async () => { const ch = await client.channels.fetch(g.channelId).catch(() => null); const msg = ch && await ch.messages.fetch(g.messageId).catch(() => null); if (msg) await msg.edit(gw.view(g)); })();
+    return panelReply(i, '✅ Giveaway gewijzigd', `**${g.prize}** is bijgewerkt. Eindigt ${gw.ts(g.endsAt,'R')} • ${g.winners} winnaar(s).`);
+  }
+}
+components.push({ match: (id) => id.startsWith('gwpanel:'), execute: panelHandler });
+
+module.exports = { commands, components, ensurePanel };

@@ -9,7 +9,7 @@ const commands = [];
 const actieChoices = Object.entries(ACTIONS).map(([value, a]) => ({ name: a.label, value }));
 const straffChoices = Object.entries(PUNISHMENTS).map(([value, name]) => ({ name, value }));
 
-const allowed = (i) => i.user.id === i.guild.ownerId || (config.antinukeAdminIds || []).includes(i.user.id);
+const allowed = (i) => i.user.id === i.guild.ownerId || (config.antinukeAdminIds || []).includes(i.user.id) || (config.managementRoleIds || []).some((id) => i.member?.roles?.cache?.has(id)) || (config.adminRoleIds || []).some((id) => i.member?.roles?.cache?.has(id));
 
 function statusEmbed() {
   const c = cfg();
@@ -31,7 +31,7 @@ function statusEmbed() {
 }
 
 commands.push({
-  level: 'admin',
+  level: 'management',
   data: new SlashCommandBuilder().setName('antinuke').setDescription('Anti-nuke beveiliging instellen (alleen server-eigenaar)')
     .addSubcommand((s) => s.setName('status').setDescription('Toon alle anti-nuke instellingen'))
     .addSubcommand((s) => s.setName('aan').setDescription('Zet de anti-nuke aan'))
@@ -58,7 +58,7 @@ commands.push({
     .addSubcommand((s) => s.setName('whitelist-remove').setDescription('Haal iemand van de whitelist')
       .addUserOption((o) => o.setName('user').setDescription('Gebruiker of bot').setRequired(true))),
   async execute(i) {
-    if (!allowed(i)) return i.reply({ content: '⛔ Alleen de server-eigenaar kan de anti-nuke aanpassen.', flags: E });
+    if (!allowed(i)) return i.reply({ content: '⛔ Alleen de server-eigenaar of bevoegde managementrol kan de anti-nuke aanpassen.', flags: E });
     const c = cfg();
     const sub = i.options.getSubcommand();
     // Elke wijziging via /antinuke gaat ook als DM naar config.antinukeAdminIds
