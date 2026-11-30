@@ -21,6 +21,7 @@ function init(client) {
       if (firstReset) { db.data.commandsVisibleReset = true; db.save(); console.log('✅ Commands eenmalig gereset.'); }
       console.log(`✅ ${n} slash commands geregistreerd.`);
       setTimeout(() => require('../commands/tickets').ensurePanel(client).catch((e) => console.error('❌ Ticketpaneel plaatsen mislukt:', e.message)), 8000);
+      setTimeout(() => require('../commands/giveaway').ensurePanel(client).catch((e) => console.error('❌ Giveawaypaneel plaatsen mislukt:', e.message)), 9000);
     } catch (e) {
       console.error('❌ Registreren van commands mislukt (klopt CLIENT_ID/GUILD_ID? Is de bot in de server?):', e.message);
     }
