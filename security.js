@@ -196,9 +196,31 @@ async function notifyVictims(client, guild, victims) {
 // Stuurt een DM naar iedereen in config.antinukeDmIds (valt terug op antinukeAdminIds als die lijst ontbreekt), bij elke anti-nuke-actie.
 // withOwner = ook de server-eigenaar (alleen voor de grote overtreding-melding, zoals het al was).
 async function dmAdmins(client, guild, payload, withOwner = false) {
-  const ids = new Set(config.antinukeDmIds || config.antinukeAdminIds || []);
+  // Alle leden met de ingestelde Owner-rol ontvangen iedere anti-nuke-melding.
+  // Fetch de ledenlijst zodat ook Owners buiten de huidige member-cache worden meegenomen.
+  const ids = new Set([...(config.antinukeDmIds || []), ...(config.antinukeAdminIds || [])]);
   if (withOwner && guild?.ownerId) ids.add(guild.ownerId);
-  await Promise.all([...ids].map((id) => client.users.fetch(id).then((u) => u.send(payload)).catch(() => {})));
+  const ownerRoleId = config.antinukeOwnerRoleId;
+  if (guild && ownerRoleId) {
+    const role = guild.roles.cache.get(ownerRoleId) || await guild.roles.fetch(ownerRoleId).catch(() => null);
+    if (role) {
+      const members = await guild.members.fetch().catch(() => guild.members.cache);
+      for (const [id, member] of members) if (member.roles.cache.has(ownerRoleId)) ids.add(id);
+    } else {
+      console.warn(`Anti-nuke: Owner-rol ${ownerRoleId} niet gevonden; Owner-DM's niet verstuurd.`);
+    }
+  }
+  const results = await Promise.all([...ids].map(async (id) => {
+    try {
+      const user = await client.users.fetch(id);
+      await user.send(payload);
+      return { id, ok: true };
+    } catch (err) {
+      console.warn(`Anti-nuke DM naar ${id} mislukt: ${err.message}`);
+      return { id, ok: false };
+    }
+  }));
+  return results;
 }
 
 // ---------- melding als de anti-nuke rollen bij iemand weghaalt ----------
@@ -227,7 +249,7 @@ async function notifyRoleRemoval(client, guild, userId, roles, { kind, reason, b
     if (by) e.addFields({ name: 'Rol gegeven door', value: `<@${by}>`, inline: true });
     if (kind === 'strip') e.addFields({ name: 'Terugzetten', value: '`/antinuke herstel-rollen` (alleen server-eigenaar)', inline: false });
     await sendToChannel(client, config.channels.antinuke ? 'antinuke' : 'logs', { embeds: [e] });
-    await dmAdmins(client, guild, { embeds: [e] });
+    await dmAdmins(client, guild, { embeds: [e] }, true);
     return dmText;
   } catch (err) {
     console.error('Anti-nuke rol-melding mislukt:', err.message);
@@ -238,7 +260,15 @@ async function notifyRoleRemoval(client, guild, userId, roles, { kind, reason, b
 // ---------- straffen ----------
 async function punish(guild, userId, type, reason) {
   try {
-    if (type === 'ban') { await guild.members.ban(userId, { reason, deleteMessageSeconds: 0 }); return '🔨 Gebanned'; }
+    if (type === 'ban') {
+      // Stuur de betrokkene eerst een DM: na het bannen kan dit nog steeds via client.users.
+      const user = await guild.client.users.fetch(userId).catch(() => null);
+      const notice = embed('🔨 Je bent door de Anti-Nuke gebanned',
+        `De beveiliging van **${config.serverName}** heeft automatisch ingegrepen nadat jouw account als mogelijke nuke-aanvaller is aangemerkt.\n\n**Maatregel:** Permanente ban\n**Reden:** ${String(reason || 'Anti-nuke beveiligingsmaatregel').slice(0, 900)}\n\nAls je denkt dat dit onterecht is, neem dan via een ander kanaal contact op met de serverleiding.`, config.logColor);
+      if (user) await dm(user, notice).catch(() => false);
+      await guild.members.ban(userId, { reason, deleteMessageSeconds: 0 });
+      return '🔨 Gebanned (DM aan betrokkene geprobeerd)';
+    }
     const m = await guild.members.fetch(userId).catch(() => null);
     if (!m) return '⚠️ Persoon zit niet (meer) in de server';
     if (type === 'kick') { await m.kick(reason); return '👢 Gekickt'; }
@@ -367,7 +397,7 @@ async function handle(client, guild, action, executorId, undo) {
     const ctx0 = newCtx();
     await undoAll(guild, client, [entry], ctx0);
     await notifyVictims(client, guild, ctx0.victims);
-    await dmAdmins(client, guild, { embeds: [embed('🛡️ Anti-Nuke: extra actie teruggedraaid', `<@${executorId}> deed na de straf nog **${labelOf(action)}**. Dit is meteen teruggedraaid.`, config.color)] });
+    await dmAdmins(client, guild, { embeds: [embed('🛡️ Anti-Nuke: extra actie teruggedraaid', `<@${executorId}> deed na de straf nog **${labelOf(action)}**. Dit is meteen teruggedraaid.`, config.color)] }, true);
     return;
   }
 
@@ -524,7 +554,7 @@ function init(client) {
     await m.ban({ reason: 'Anti-nuke: bekende nuke-bot', deleteMessageSeconds: 0 });
     const known = embed(STYLE.alertTitle, `Bekende nuke-bot <@${m.id}> (\`${m.id}\`) is direct gebanned.`, config.color);
     await sendToChannel(client, config.channels.antinuke ? 'antinuke' : 'logs', { embeds: [known] });
-    await dmAdmins(client, m.guild, { embeds: [known] });
+    await dmAdmins(client, m.guild, { embeds: [known] }, true);
   }));
 }
 
