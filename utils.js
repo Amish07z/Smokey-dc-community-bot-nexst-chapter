@@ -13,7 +13,8 @@ const levelName = (level) => LEVEL_NAMES[level] || level;
 
 const isOwner = (member) => member.guild.ownerId === member.id
   || (config.ownerIds || []).includes(member.id)
-  || (config.antinukeAdminIds || []).includes(member.id);
+  || (config.antinukeAdminIds || []).includes(member.id)
+  || (config.adminRoleIds || []).some((id) => member.roles?.cache?.has(id));
 
 function hasLevel(member, level) {
   if (!level || level === 'everyone') return true;

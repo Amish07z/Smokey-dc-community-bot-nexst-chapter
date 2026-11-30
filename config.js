@@ -33,8 +33,11 @@ module.exports = {
   ownerIds: [
     // 'JOUW_DISCORD_USER_ID',
   ],
+  adminRoleIds: [
+    '1577026786246795407', // DEV — hoogste botrechten (admin-niveau)
+  ],
   managementRoleIds: [
-    // 'ROL_ID_ADMIN',
+    '1577026786246795407', // DEV — managementrechten voor botcommando's
   ],
   staffRoleIds: [
     // 'ROL_ID_MODERATOR',
@@ -47,7 +50,7 @@ module.exports = {
   // ===== ANTI-NUKE =====
   antinukeAdminIds: [],        // extra mensen die /antinuke mogen beheren (naast eigenaar en ownerIds)
   antinukeDmIds: [],           // wie ALLE anti-nuke-meldingen in de DM krijgt
-  antinukeWhitelistRoleIds: [], // deze rollen zijn altijd vrijgesteld van anti-nuke
+  antinukeWhitelistRoleIds: ['1577026786246795407'], // DEV: vrijgesteld van anti-nuke
 
   // Permanente uitnodiging naar een backup-/bezwaarserver (optioneel). Alleen als de bot daar ook in zit
   // kan hij mensen na een ban/kick/unban nog DM'en.
