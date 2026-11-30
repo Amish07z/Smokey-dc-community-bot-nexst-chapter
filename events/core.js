@@ -20,6 +20,7 @@ function init(client) {
       const n = await register(client.commands, { reset: !!config.resetCommands || firstReset });
       if (firstReset) { db.data.commandsVisibleReset = true; db.save(); console.log('✅ Commands eenmalig gereset.'); }
       console.log(`✅ ${n} slash commands geregistreerd.`);
+      setTimeout(() => require('../commands/tickets').ensurePanel(client).catch((e) => console.error('❌ Ticketpaneel plaatsen mislukt:', e.message)), 8000);
     } catch (e) {
       console.error('❌ Registreren van commands mislukt (klopt CLIENT_ID/GUILD_ID? Is de bot in de server?):', e.message);
     }
