@@ -26,7 +26,7 @@ function statusEmbed() {
     { name: 'Whitelist • Gebruikers', value: wl.slice(0,1024) },
     { name: 'Whitelist • Rollen', value: roleWl.slice(0,1024) },
     { name: 'Bekende nuke-bots', value: Object.keys(c.badBots).length ? Object.keys(c.badBots).map((id) => `\`${id}\``).join(', ').slice(0, 1024) : '*geen*', inline: true },
-    { name: 'Afgepakte rollen onthouden', value: `${Object.keys(c.stripped).length} persoon/personen (zie /antinuke herstel-rollen)`, inline: true },
+    { name: 'Openstaande Anti-Nuke-straffen', value: `${Object.keys(c.punishments || {}).length} persoon/personen (herstel via /antinuke herstel)`, inline: true },
   );
 }
 
@@ -47,8 +47,8 @@ commands.push({
       .addStringOption((o) => o.setName('niveau').setDescription('strikt = standaard voor nieuwe installaties, normaal = ruimer').setRequired(true).addChoices(...Object.keys(PRESETS).map((k) => ({ name: k, value: k })))))
     .addSubcommand((s) => s.setName('slowburn').setDescription('Max destructieve acties per uur (vangt aanvallen die over een uur verspreid worden)')
       .addIntegerOption((o) => o.setName('aantal').setDescription('Aantal per uur (3 t/m 500)').setRequired(true).setMinValue(3).setMaxValue(500)))
-    .addSubcommand((s) => s.setName('herstel-rollen').setDescription('Geef afgepakte rollen terug aan iemand die onterecht gestraft is (straf: strip)')
-      .addUserOption((o) => o.setName('user').setDescription('Gebruiker').setRequired(true)))
+    .addSubcommand((s) => s.setName('herstel').setDescription('Draai een geregistreerde Anti-Nuke-straf terug')
+      .addUserOption((o) => o.setName('user').setDescription('Gebruiker die door Anti-Nuke is gestraft').setRequired(true)))
     .addSubcommand((s) => s.setName('bot-vrijgeven').setDescription('Haal een bot van de lijst met bekende nuke-bots af en unban hem')
       .addStringOption((o) => o.setName('bot_id').setDescription('ID van de bot').setRequired(true)))
     .addSubcommand((s) => s.setName('invite').setDescription('Vaste serverlink die slachtoffers van een nuke per DM krijgen (leeg = automatisch)')
@@ -83,19 +83,67 @@ commands.push({
       return done(`✅ Preset **${i.options.getString('niveau')}** toegepast (tijdvenster ${p.window}s, slowburn ${p.slowburn}/uur).`);
     }
     if (sub === 'slowburn') { c.slowburn = i.options.getInteger('aantal'); return done(`✅ Slowburn staat op **${c.slowburn}** destructieve acties per uur.`); }
-    if (sub === 'herstel-rollen') {
+    if (sub === 'herstel') {
       const u = i.options.getUser('user');
-      const ids = c.stripped[u.id];
-      if (!ids?.length) return i.reply({ content: `Er zijn geen afgepakte rollen onthouden voor ${u}.`, flags: E });
-      const m = await i.guild.members.fetch(u.id).catch(() => null);
-      if (!m) return i.reply({ content: `${u} zit niet in de server.`, flags: E });
-      const top = i.guild.members.me.roles.highest.position;
-      const back = ids.filter((id) => { const r = i.guild.roles.cache.get(id); return r && !r.managed && r.position < top; });
-      await m.roles.add(back, `Anti-nuke: rollen teruggegeven door ${i.user.tag}`);
-      delete c.stripped[u.id];
-      const names = back.map((id) => `\`${i.guild.roles.cache.get(id)?.name || id}\``).join(', ').slice(0, 900);
-      const dmOk = await dm(u, embed('🛡️ Je rollen zijn teruggegeven', `De Anti-Nuke had je rollen weggehaald, maar die zijn nu **teruggegeven** door ${i.user.tag}.\n\n**Teruggegeven (${back.length}):** ${names || '*geen*'}`, config.logColor));
-      return done(`✅ ${back.length} rol(len) teruggegeven aan ${u}${back.length < ids.length ? ` (${ids.length - back.length} bestaan niet meer of staan boven de bot)` : ''}. ${dmOk ? '📩 DM verstuurd.' : '⚠️ DM niet gelukt (DM\'s staan dicht).'}`);
+      const record = c.punishments?.[u.id] || (c.stripped?.[u.id]?.length ? { type: 'strip', roles: c.stripped[u.id], reason: 'Legacy Anti-Nuke strip' } : null);
+      if (!record) return i.reply({ content: `⛔ Voor ${u} is geen geregistreerde Anti-Nuke-straf gevonden. Er is niets gewijzigd.`, flags: E });
+
+      let actionText = '';
+      let invite = null;
+      try {
+        if (record.type === 'ban') {
+          const ban = await i.guild.bans.fetch(u.id).catch(() => null);
+          if (!ban) throw new Error('De geregistreerde ban is niet meer actief.');
+          await i.guild.members.unban(u.id, `Anti-Nuke herstel door ${i.user.tag}`);
+          actionText = 'Ban opgeheven';
+          invite = await require('../security').getInvite(i.client, i.guild).catch(() => null);
+        } else if (record.type === 'kick') {
+          invite = await require('../security').getInvite(i.client, i.guild);
+          if (!invite) throw new Error('Geen uitnodiging beschikbaar. Controleer de permissie Uitnodiging maken of stel /antinuke invite in.');
+          actionText = 'Kick hersteld door een nieuwe serveruitnodiging';
+        } else if (record.type === 'timeout') {
+          const member = await i.guild.members.fetch(u.id).catch(() => null);
+          if (!member) throw new Error('Gebruiker zit niet in de server; de timeout kan niet worden opgeheven.');
+          await member.timeout(null, `Anti-Nuke herstel door ${i.user.tag}`);
+          actionText = 'Timeout opgeheven';
+        } else if (record.type === 'strip') {
+          const member = await i.guild.members.fetch(u.id).catch(() => null);
+          if (!member) throw new Error('Gebruiker zit niet in de server; rollen kunnen niet worden teruggegeven.');
+          const top = i.guild.members.me.roles.highest.position;
+          const roleIds = record.roles || c.stripped?.[u.id] || [];
+          const restored = roleIds.filter((id) => {
+            const role = i.guild.roles.cache.get(id);
+            return role && !role.managed && role.position < top && !member.roles.cache.has(id);
+          });
+          if (restored.length) await member.roles.add(restored, `Anti-Nuke herstel door ${i.user.tag}`);
+          actionText = `${restored.length} rol(len) teruggegeven`;
+        } else {
+          throw new Error(`Onbekend type Anti-Nuke-straf: ${record.type}`);
+        }
+      } catch (err) {
+        return i.reply({ content: `⛔ Herstel niet uitgevoerd: ${err.message}`, flags: E });
+      }
+
+      delete c.punishments[u.id];
+      if (c.stripped) delete c.stripped[u.id];
+      db.save();
+
+      const inviteLine = invite ? `\n\n🔗 **Serveruitnodiging:** ${invite}` : '';
+      const victimEmbed = embed('🛡️ Je Anti-Nuke-straf is hersteld',
+        `De Anti-Nuke-straf op **${config.serverName}** is teruggedraaid door de serverleiding.\n\n**Herstelactie:** ${actionText}\n**Uitgevoerd door:** ${i.user.tag}${inviteLine}\n\n${invite ? 'Je kunt via de uitnodiging opnieuw deelnemen aan de server.' : 'Je kunt de server weer gebruiken.'}`,
+        config.logColor);
+      const victimDm = await dm(u, victimEmbed);
+
+      const ownerEmbed = embed('🛡️ Anti-Nuke: straf teruggedraaid',
+        `Een geregistreerde Anti-Nuke-straf is hersteld.\n\n**Gebruiker:** ${u.tag || u.username} (\`${u.id}\`)\n**Straf:** ${record.type}\n**Herstelactie:** ${actionText}\n**Uitgevoerd door:** ${i.user.tag} (\`${i.user.id}\`)\n**DM aan gebruiker:** ${victimDm ? 'Verstuurd' : 'Mislukt (DM’s gesloten)'}`,
+        config.logColor);
+      const ownerResults = await dmAdmins(i.client, i.guild, { embeds: [ownerEmbed] }, true);
+      const ownerSent = ownerResults.filter((x) => x.ok).length;
+      const ownerFailed = ownerResults.length - ownerSent;
+      return i.reply({
+        content: `✅ Anti-Nuke-herstel uitgevoerd voor ${u}: **${actionText}**. ${victimDm ? 'DM naar gebruiker verstuurd.' : '⚠️ DM naar gebruiker mislukt.'}${invite ? ' Serveruitnodiging opgenomen in de DM.' : ''}\n📩 Owner/admin-DM's: **${ownerSent} verstuurd**, **${ownerFailed} mislukt**.`,
+        flags: E,
+      });
     }
     if (sub === 'bot-vrijgeven') {
       const id = i.options.getString('bot_id').trim();
