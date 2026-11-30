@@ -7,6 +7,7 @@ const db = require('../db');
 const { E, hasLevel, embed, dm, logAction } = require('../utils');
 const theme = require('../theme');
 const { collectMessages, summaryEmbed, postTranscript } = require('../transcript');
+const crypto = require('crypto');
 
 const commands = [];
 const components = [];
@@ -189,4 +190,30 @@ commands.push({
   },
 });
 
-module.exports = { commands, components };
+// ================= PANEEL AUTOMATISCH PLAATSEN =================
+// Zet het ticketpaneel in config.channels.tickets, of werkt het bij als het ontwerp veranderd is.
+async function ensurePanel(client) {
+  const id = config.channels.tickets;
+  if (!id) return;
+  const ch = await client.channels.fetch(id).catch(() => null);
+  if (!ch?.isTextBased?.()) return console.error('❌ Ticketkanaal niet gevonden (check config.channels.tickets; heeft de bot toegang?).');
+  const payload = panelPayload();
+  const hash = crypto.createHash('sha1').update(JSON.stringify(payload.embeds[0].toJSON()) + JSON.stringify(payload.components[0].toJSON())).digest('hex').slice(0, 12);
+  const ref = db.data.panels?.tickets;
+  let msg = ref && ref.channelId === ch.id ? await ch.messages.fetch({ message: ref.messageId, force: true }).catch(() => null) : null;
+  if (!msg) { // na verlies van data.json: eigen paneel terugvinden
+    const recent = await ch.messages.fetch({ limit: 50 }).catch(() => null);
+    msg = recent?.find((m) => m.author.id === client.user.id && m.components?.some((r) => r.components?.some((c) => c.customId === 'ticket_create'))) || null;
+  }
+  if (msg) {
+    if (ref?.messageId === msg.id && ref.hash === hash) return;
+    await msg.edit({ ...payload, attachments: [] });
+    db.setPanel('tickets', { channelId: ch.id, messageId: msg.id, hash });
+    return console.log(`✅ Ticketpaneel bijgewerkt in <#${ch.id}>.`);
+  }
+  msg = await ch.send(payload);
+  db.setPanel('tickets', { channelId: ch.id, messageId: msg.id, hash });
+  console.log(`✅ Ticketpaneel geplaatst in <#${ch.id}>.`);
+}
+
+module.exports = { commands, components, ensurePanel };
