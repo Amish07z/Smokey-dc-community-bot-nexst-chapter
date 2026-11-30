@@ -28,6 +28,7 @@ client.components = components;
 require('./security').init(client); // anti-nuke beveiliging
 require('./messagelog').init(client); // uitgebreide message-logs
 require('./verify').init(client); // regels-accepteren knop (lid-rol na accepteren; alleen als config.verify.enabled)
+require('./giveaway').init(client); // giveaways: beëindigt ze vanzelf en trekt winnaars
 require('./honeypot').init(client); // honeypot-kanaal: typen = 7 dagen timeout
 require('./notify').init(client); // DM's bij unban (met serverlink), timeout en handmatige ban/kick
 

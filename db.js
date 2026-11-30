@@ -10,6 +10,7 @@ let data = {
   warns: [], nextWarnId: 1, // actieve warns
   tickets: {},              // { kanaalId: ticket }
   panels: {},               // { sleutel: { channelId, messageId } } – vaste berichten die bewerkt worden
+  giveaways: {},            // { id: giveaway } – lopende en recent beëindigde giveaways
 };
 try { data = { ...data, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; } catch {}
 

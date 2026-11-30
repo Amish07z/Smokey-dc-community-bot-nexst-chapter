@@ -113,10 +113,27 @@ module.exports = {
     welkom: '1577026787198898278',        // 👋 welkom
     leave: '1577026787198898280',         // 🏃‍♂️ leave: bericht als iemand de server verlaat
     regels: '1577026787198898279',        // 📜 regels
+    giveaway: '1577026787752280185',      // 🎉 giveaway: standaardkanaal voor /giveaway start
     tickets: '1577055443623088329',       // 📬 tickets: hier plaatst de bot zelf het ticketpaneel (bij het opstarten)
     ticketLogs: '1577040955427786882',    // transcripts van gesloten tickets (in bot-logs)
     changelog: '',     // bot-updates
     antinuke: '',      // meldingen van de anti-nuke (leeg = logs)
+  },
+
+  // ===== GIVEAWAYS (giveaway.js, /giveaway) =====
+  giveaway: {
+    enabled: true,
+    level: 'management',   // wie giveaways mag beheren: 'staff', 'management' of 'admin'
+    dmWinners: true,       // winnaars ook een DM sturen
+    keepDays: 30,          // zo lang blijft een afgelopen giveaway bewaard (voor /giveaway reroll)
+    maxWinners: 20,
+    joinLabel: 'Doe mee',
+    joinEmoji: '🎉',
+    // Extra kansen per rol: { 'ROL_ID': extraEntries }. Voorbeeld: VIP krijgt 1 extra kans (= 2 in totaal)
+    bonusRoles: {
+      // 'VIP_ROL_ID': 1,
+    },
+    claimText: '',         // tekst in het winnaarsbericht; leeg = verwijst naar het ticketkanaal
   },
 
   // ===== MESSAGE LOGS (messagelog.js) =====

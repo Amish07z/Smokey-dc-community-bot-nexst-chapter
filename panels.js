@@ -92,6 +92,13 @@ const OVERZICHT = [
     ['!purge / ?purge', 'Verwijder een aantal berichten of gebruik all'],
     ['!slowmode / ?slowmode', 'Stel slowmode in het huidige kanaal in'],
   ]],
+  ['🎉 Giveaways', [
+    ['/giveaway start <prijs> <duur>', 'Start een giveaway (optioneel: winnaars, kanaal, rol, dagen, ping, omschrijving)'],
+    ['/giveaway end <giveaway>', 'Beëindig een giveaway nu en trek de winnaars'],
+    ['/giveaway reroll <giveaway> [aantal]', 'Trek nieuwe winnaars voor een beëindigde giveaway'],
+    ['/giveaway cancel <giveaway>', 'Annuleer een lopende giveaway'],
+    ['/giveaway list', 'Toon alle lopende giveaways'],
+  ]],
   ['🎫 Tickets', [
     ['/ticketpanel <kanaal>', 'Plaats het ticketpaneel'],
     ['/claim', 'Claim het ticket'],

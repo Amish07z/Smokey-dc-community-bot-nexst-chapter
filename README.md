@@ -44,3 +44,12 @@ Alles wat met uiterlijk te maken heeft staat in `theme.js` (kleuren, emoji's, ti
 - **`/huisstijl`** (server-eigenaar): zet het logo als bot-avatar, server-icoon en (bij Boost-niveau 2) de server-banner.
 - **Vaste links:** upload `assets/nc-logo.png` en `assets/nc-banner.png` één keer in een privé-kanaal, kopieer de links en zet ze in `config.brand.logoUrl` en `config.brand.bannerUrl`. Dan krijgen ook alle gewone embeds het logo in de footer.
 - **Tickets:** alle tickets komen in categorie `1577026787752280187`.
+
+## Giveaways
+Alles werkt via `/giveaway` (standaard voor **management**, instelbaar in `config.giveaway.level`). Standaardkanaal: `config.channels.giveaway`.
+- **`/giveaway start`** `prijs` `duur` (bijv. `30m`, `2h`, `1d12h`, `1w`) en optioneel `winnaars`, `kanaal`, `rol` (vereiste rol), `dagen` (minimaal lid van de server), `ping`, `omschrijving`.
+- **Meedoen** via de knop. Wie opnieuw klikt krijgt een knop om zich uit te schrijven. Het aantal deelnemers op het bericht werkt vanzelf bij.
+- **Automatisch afsluiten:** de bot beëindigt giveaways op tijd (ook na een herstart), trekt de winnaars, pingt ze in het kanaal en stuurt een DM. Leden die de server hebben verlaten worden overgeslagen.
+- **`/giveaway end`, `reroll`, `cancel`, `list`:** kies de giveaway uit de dropdown, of plak het bericht-ID of de link. Een reroll kan tot `keepDays` dagen na afloop.
+- **Bonus-entries:** vul in `config.giveaway.bonusRoles` rol-ID's in met extra kansen (bijv. VIP).
+- De bot heeft in het giveaway-kanaal **Berichten sturen**, **Embeds insluiten** en **Bestanden bijvoegen** nodig.
