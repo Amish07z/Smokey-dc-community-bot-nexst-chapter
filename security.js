@@ -87,7 +87,8 @@ function cfg() {
   c.whitelist ||= [];
   c.whitelistRoles ||= [...(config.antinukeWhitelistRoleIds || [])];
   for (const id of (config.antinukeWhitelistRoleIds || [])) if (!c.whitelistRoles.includes(id)) c.whitelistRoles.push(id);
-  c.stripped ||= {};  // userId -> [rol-ID's] die bij de straf "strip" zijn afgepakt (terug te geven met /antinuke herstel-rollen)
+  c.stripped ||= {};  // legacy: userId -> [rol-ID's] die bij strip zijn afgepakt
+  c.punishments ||= {}; // userId -> { type, t, reason, roles? }: actieve Anti-Nuke-straf
   c.botAdders ||= {}; // botId -> userId die de bot toevoegde
   c.badBots ||= {};   // botId -> { t, why }: bots die genuked hebben, worden bij terugkomst direct gebanned
   return c;
@@ -260,25 +261,42 @@ async function notifyRoleRemoval(client, guild, userId, roles, { kind, reason, b
 // ---------- straffen ----------
 async function punish(guild, userId, type, reason) {
   try {
+    const c = cfg();
     if (type === 'ban') {
-      // Stuur de betrokkene eerst een DM: na het bannen kan dit nog steeds via client.users.
       const user = await guild.client.users.fetch(userId).catch(() => null);
       const notice = embed('🔨 Je bent door de Anti-Nuke gebanned',
         `De beveiliging van **${config.serverName}** heeft automatisch ingegrepen nadat jouw account als mogelijke nuke-aanvaller is aangemerkt.\n\n**Maatregel:** Permanente ban\n**Reden:** ${String(reason || 'Anti-nuke beveiligingsmaatregel').slice(0, 900)}\n\nAls je denkt dat dit onterecht is, neem dan via een ander kanaal contact op met de serverleiding.`, config.logColor);
       if (user) await dm(user, notice).catch(() => false);
       await guild.members.ban(userId, { reason, deleteMessageSeconds: 0 });
+      c.punishments[userId] = { type: 'ban', t: Date.now(), reason: String(reason || '') };
+      db.save();
       return '🔨 Gebanned (DM aan betrokkene geprobeerd)';
     }
     const m = await guild.members.fetch(userId).catch(() => null);
     if (!m) return '⚠️ Persoon zit niet (meer) in de server';
-    if (type === 'kick') { await m.kick(reason); return '👢 Gekickt'; }
-    if (type === 'timeout') { await m.timeout(28 * 24 * 3600 * 1000, reason); return '🔇 Timeout 28 dagen'; }
+    if (type === 'kick') {
+      await m.kick(reason);
+      c.punishments[userId] = { type: 'kick', t: Date.now(), reason: String(reason || '') };
+      db.save();
+      return '👢 Gekickt';
+    }
+    if (type === 'timeout') {
+      await m.timeout(28 * 24 * 3600 * 1000, reason);
+      c.punishments[userId] = { type: 'timeout', t: Date.now(), reason: String(reason || '') };
+      db.save();
+      return '🔇 Timeout 28 dagen';
+    }
     const me = guild.members.me;
     const roles = m.roles.cache.filter((r) => r.id !== guild.id && !r.managed && r.position < me.roles.highest.position);
-    if (roles.size) { cfg().stripped[userId] = roles.map((r) => r.id); db.save(); } // onthouden, zodat een onterechte straf terug te draaien is
+    const roleIds = [...roles.keys()];
+    if (roleIds.length) {
+      c.stripped[userId] = roleIds;
+      c.punishments[userId] = { type: 'strip', t: Date.now(), reason: String(reason || ''), roles: roleIds };
+      db.save();
+    }
     await m.roles.remove(roles, reason);
     const note = await notifyRoleRemoval(guild.client, guild, userId, [...roles.values()], { kind: 'strip', reason });
-    return `🧹 ${roles.size} rol(len) afgepakt (terug te geven met /antinuke herstel-rollen)${note ? `\n${note}` : ''}`;
+    return `🧹 ${roles.size} rol(len) afgepakt (herstel via /antinuke herstel)${note ? `\n${note}` : ''}`;
   } catch (err) {
     return `❌ Straf mislukt: ${err.message} (zet de bot-rol **bovenaan** in Serverinstellingen > Rollen)`;
   }
