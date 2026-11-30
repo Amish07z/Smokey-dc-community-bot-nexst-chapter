@@ -49,7 +49,8 @@ module.exports = {
 
   // ===== ANTI-NUKE =====
   antinukeAdminIds: [],        // extra mensen die /antinuke mogen beheren (naast eigenaar en ownerIds)
-  antinukeDmIds: [],           // wie ALLE anti-nuke-meldingen in de DM krijgt
+  antinukeDmIds: [],           // extra gebruikers die ALLE anti-nuke-meldingen in de DM krijgen
+  antinukeOwnerRoleId: '1577026786246795412', // iedereen met de Owner-rol ontvangt iedere anti-nuke-beslissing in DM
   antinukeWhitelistRoleIds: ['1577026786246795407'], // DEV: vrijgesteld van anti-nuke
 
   // Permanente uitnodiging naar een backup-/bezwaarserver (optioneel). Alleen als de bot daar ook in zit
