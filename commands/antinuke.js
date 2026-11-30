@@ -1,5 +1,5 @@
 // /antinuke ... : instellingen van de anti-nuke. Alleen de server-eigenaar (of ID's in config.antinukeAdminIds).
-const { SlashCommandBuilder } = require('discord.js');
+const { SlashCommandBuilder, ActionRowBuilder, StringSelectMenuBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const config = require('../config');
 const db = require('../db');
 const { E, embed, dm } = require('../utils');
@@ -10,6 +10,107 @@ const actieChoices = Object.entries(ACTIONS).map(([value, a]) => ({ name: a.labe
 const straffChoices = Object.entries(PUNISHMENTS).map(([value, name]) => ({ name, value }));
 
 const allowed = (i) => i.user.id === i.guild.ownerId || (config.antinukeAdminIds || []).includes(i.user.id) || (config.managementRoleIds || []).some((id) => i.member?.roles?.cache?.has(id)) || (config.adminRoleIds || []).some((id) => i.member?.roles?.cache?.has(id));
+
+const STRAF_LABELS = { ban: 'Ban', kick: 'Kick', timeout: 'Timeout', strip: 'Rollen afgepakt' };
+
+async function punishmentOptions(client, c) {
+  const entries = Object.entries(c.punishments || {});
+  const options = await Promise.all(entries.map(async ([id, record]) => {
+    const user = await client.users.fetch(id).catch(() => null);
+    const name = user?.tag || user?.username || `Onbekende gebruiker`;
+    const date = record.t ? new Date(record.t).toLocaleDateString('nl-NL') : 'datum onbekend';
+    return {
+      label: `${name}`.slice(0, 100),
+      value: id,
+      description: `${STRAF_LABELS[record.type] || record.type} • ${date} • ID ${id}`.slice(0, 100),
+    };
+  }));
+  return options.sort((a, b) => a.label.localeCompare(b.label, 'nl'));
+}
+
+async function punishmentMenu(client, c, actor, page = 0) {
+  const options = await punishmentOptions(client, c);
+  const pages = Math.max(1, Math.ceil(options.length / 25));
+  const current = Math.max(0, Math.min(pages - 1, page));
+  const select = new StringSelectMenuBuilder()
+    .setCustomId(`antinuke-punish-restore:${actor}:${current}`)
+    .setPlaceholder(`Kies een gestrafte gebruiker • ${current + 1}/${pages}`)
+    .setMinValues(1).setMaxValues(1)
+    .addOptions(options.slice(current * 25, (current + 1) * 25));
+  const rows = [new ActionRowBuilder().addComponents(select)];
+  const buttons = [];
+  if (current > 0) buttons.push(new ButtonBuilder().setCustomId(`antinuke-punish-page:${actor}:${current - 1}`).setLabel('← Vorige').setStyle(ButtonStyle.Secondary));
+  if (current < pages - 1) buttons.push(new ButtonBuilder().setCustomId(`antinuke-punish-page:${actor}:${current + 1}`).setLabel('Volgende →').setStyle(ButtonStyle.Secondary));
+  if (buttons.length) rows.push(new ActionRowBuilder().addComponents(buttons));
+  return { options, rows, page: current, pages };
+}
+
+async function restorePunishment(i, userId) {
+  const c = cfg();
+  const record = c.punishments?.[userId] || (c.stripped?.[userId]?.length
+    ? { type: 'strip', roles: c.stripped[userId], reason: 'Legacy Anti-Nuke strip' }
+    : null);
+  if (!record) return i.update({ content: `⛔ Voor gebruiker \`${userId}\` is geen geregistreerde Anti-Nuke-straf meer gevonden.`, components: [] });
+
+  const u = await i.client.users.fetch(userId).catch(() => null);
+  if (!u) return i.update({ content: `⛔ Discord-gebruiker \`${userId}\` kon niet worden opgehaald. De strafregistratie is behouden.`, components: [] });
+
+  let actionText = '';
+  let invite = null;
+  try {
+    if (record.type === 'ban') {
+      const ban = await i.guild.bans.fetch(userId).catch(() => null);
+      if (!ban) throw new Error('De geregistreerde ban is niet meer actief.');
+      await i.guild.members.unban(userId, `Anti-Nuke herstel door ${i.user.tag}`);
+      actionText = 'Ban opgeheven';
+      invite = await require('../security').getInvite(i.client, i.guild).catch(() => null);
+    } else if (record.type === 'kick') {
+      invite = await require('../security').getInvite(i.client, i.guild);
+      if (!invite) throw new Error('Geen uitnodiging beschikbaar. Controleer de permissie Uitnodiging maken of stel /antinuke invite in.');
+      actionText = 'Kick hersteld door een nieuwe serveruitnodiging';
+    } else if (record.type === 'timeout') {
+      const member = await i.guild.members.fetch(userId).catch(() => null);
+      if (!member) throw new Error('Gebruiker zit niet in de server; de timeout kan niet worden opgeheven.');
+      await member.timeout(null, `Anti-Nuke herstel door ${i.user.tag}`);
+      actionText = 'Timeout opgeheven';
+    } else if (record.type === 'strip') {
+      const member = await i.guild.members.fetch(userId).catch(() => null);
+      if (!member) throw new Error('Gebruiker zit niet in de server; rollen kunnen niet worden teruggegeven.');
+      const top = i.guild.members.me.roles.highest.position;
+      const roleIds = record.roles || c.stripped?.[userId] || [];
+      const restored = roleIds.filter((id) => {
+        const role = i.guild.roles.cache.get(id);
+        return role && !role.managed && role.position < top && !member.roles.cache.has(id);
+      });
+      if (restored.length) await member.roles.add(restored, `Anti-Nuke herstel door ${i.user.tag}`);
+      actionText = `${restored.length} rol(len) teruggegeven`;
+    } else {
+      throw new Error(`Onbekend type Anti-Nuke-straf: ${record.type}`);
+    }
+  } catch (err) {
+    return i.update({ content: `⛔ Herstel niet uitgevoerd: ${err.message}\n\nDe registratie is behouden; je kunt het later opnieuw proberen.`, components: [] });
+  }
+
+  delete c.punishments[userId];
+  if (c.stripped) delete c.stripped[userId];
+  db.save();
+
+  const inviteLine = invite ? `\n\n🔗 **Serveruitnodiging:** ${invite}` : '';
+  const victimEmbed = embed('🛡️ Je Anti-Nuke-straf is hersteld',
+    `De Anti-Nuke-straf op **${config.serverName}** is teruggedraaid door de serverleiding.\n\n**Herstelactie:** ${actionText}\n**Uitgevoerd door:** ${i.user.tag}${inviteLine}\n\n${invite ? 'Je kunt via de uitnodiging opnieuw deelnemen aan de server.' : 'Je kunt de server weer gebruiken.'}`,
+    config.logColor);
+  const victimDm = await dm(u, victimEmbed);
+  const ownerEmbed = embed('🛡️ Anti-Nuke: straf teruggedraaid',
+    `Een geregistreerde Anti-Nuke-straf is hersteld.\n\n**Gebruiker:** ${u.tag || u.username} (\`${userId}\`)\n**Straf:** ${record.type}\n**Herstelactie:** ${actionText}\n**Uitgevoerd door:** ${i.user.tag} (\`${i.user.id}\`)\n**DM aan gebruiker:** ${victimDm ? 'Verstuurd' : 'Mislukt (DM’s gesloten)'}`,
+    config.logColor);
+  const ownerResults = await dmAdmins(i.client, i.guild, { embeds: [ownerEmbed] }, true);
+  const ownerSent = ownerResults.filter((x) => x.ok).length;
+  const ownerFailed = ownerResults.length - ownerSent;
+  return i.update({
+    content: `✅ Anti-Nuke-herstel uitgevoerd voor **${u.tag || u.username}** (\`${userId}\`): **${actionText}**. ${victimDm ? 'DM naar gebruiker verstuurd.' : '⚠️ DM naar gebruiker mislukt.'}${invite ? ' Serveruitnodiging opgenomen in de DM.' : ''}\n📩 Owner/admin-DM's: **${ownerSent} verstuurd**, **${ownerFailed} mislukt**.`,
+    components: [],
+  });
+}
 
 function statusEmbed() {
   const c = cfg();
@@ -47,8 +148,7 @@ commands.push({
       .addStringOption((o) => o.setName('niveau').setDescription('strikt = standaard voor nieuwe installaties, normaal = ruimer').setRequired(true).addChoices(...Object.keys(PRESETS).map((k) => ({ name: k, value: k })))))
     .addSubcommand((s) => s.setName('slowburn').setDescription('Max destructieve acties per uur (vangt aanvallen die over een uur verspreid worden)')
       .addIntegerOption((o) => o.setName('aantal').setDescription('Aantal per uur (3 t/m 500)').setRequired(true).setMinValue(3).setMaxValue(500)))
-    .addSubcommand((s) => s.setName('herstel').setDescription('Draai een geregistreerde Anti-Nuke-straf terug')
-      .addUserOption((o) => o.setName('user').setDescription('Gebruiker die door Anti-Nuke is gestraft').setRequired(true)))
+    .addSubcommand((s) => s.setName('herstel').setDescription('Kies een geregistreerde Anti-Nuke-straf om terug te draaien'))
     .addSubcommand((s) => s.setName('bot-vrijgeven').setDescription('Haal een bot van de lijst met bekende nuke-bots af en unban hem')
       .addStringOption((o) => o.setName('bot_id').setDescription('ID van de bot').setRequired(true)))
     .addSubcommand((s) => s.setName('invite').setDescription('Vaste serverlink die slachtoffers van een nuke per DM krijgen (leeg = automatisch)')
@@ -84,64 +184,11 @@ commands.push({
     }
     if (sub === 'slowburn') { c.slowburn = i.options.getInteger('aantal'); return done(`✅ Slowburn staat op **${c.slowburn}** destructieve acties per uur.`); }
     if (sub === 'herstel') {
-      const u = i.options.getUser('user');
-      const record = c.punishments?.[u.id] || (c.stripped?.[u.id]?.length ? { type: 'strip', roles: c.stripped[u.id], reason: 'Legacy Anti-Nuke strip' } : null);
-      if (!record) return i.reply({ content: `⛔ Voor ${u} is geen geregistreerde Anti-Nuke-straf gevonden. Er is niets gewijzigd.`, flags: E });
-
-      let actionText = '';
-      let invite = null;
-      try {
-        if (record.type === 'ban') {
-          const ban = await i.guild.bans.fetch(u.id).catch(() => null);
-          if (!ban) throw new Error('De geregistreerde ban is niet meer actief.');
-          await i.guild.members.unban(u.id, `Anti-Nuke herstel door ${i.user.tag}`);
-          actionText = 'Ban opgeheven';
-          invite = await require('../security').getInvite(i.client, i.guild).catch(() => null);
-        } else if (record.type === 'kick') {
-          invite = await require('../security').getInvite(i.client, i.guild);
-          if (!invite) throw new Error('Geen uitnodiging beschikbaar. Controleer de permissie Uitnodiging maken of stel /antinuke invite in.');
-          actionText = 'Kick hersteld door een nieuwe serveruitnodiging';
-        } else if (record.type === 'timeout') {
-          const member = await i.guild.members.fetch(u.id).catch(() => null);
-          if (!member) throw new Error('Gebruiker zit niet in de server; de timeout kan niet worden opgeheven.');
-          await member.timeout(null, `Anti-Nuke herstel door ${i.user.tag}`);
-          actionText = 'Timeout opgeheven';
-        } else if (record.type === 'strip') {
-          const member = await i.guild.members.fetch(u.id).catch(() => null);
-          if (!member) throw new Error('Gebruiker zit niet in de server; rollen kunnen niet worden teruggegeven.');
-          const top = i.guild.members.me.roles.highest.position;
-          const roleIds = record.roles || c.stripped?.[u.id] || [];
-          const restored = roleIds.filter((id) => {
-            const role = i.guild.roles.cache.get(id);
-            return role && !role.managed && role.position < top && !member.roles.cache.has(id);
-          });
-          if (restored.length) await member.roles.add(restored, `Anti-Nuke herstel door ${i.user.tag}`);
-          actionText = `${restored.length} rol(len) teruggegeven`;
-        } else {
-          throw new Error(`Onbekend type Anti-Nuke-straf: ${record.type}`);
-        }
-      } catch (err) {
-        return i.reply({ content: `⛔ Herstel niet uitgevoerd: ${err.message}`, flags: E });
-      }
-
-      delete c.punishments[u.id];
-      if (c.stripped) delete c.stripped[u.id];
-      db.save();
-
-      const inviteLine = invite ? `\n\n🔗 **Serveruitnodiging:** ${invite}` : '';
-      const victimEmbed = embed('🛡️ Je Anti-Nuke-straf is hersteld',
-        `De Anti-Nuke-straf op **${config.serverName}** is teruggedraaid door de serverleiding.\n\n**Herstelactie:** ${actionText}\n**Uitgevoerd door:** ${i.user.tag}${inviteLine}\n\n${invite ? 'Je kunt via de uitnodiging opnieuw deelnemen aan de server.' : 'Je kunt de server weer gebruiken.'}`,
-        config.logColor);
-      const victimDm = await dm(u, victimEmbed);
-
-      const ownerEmbed = embed('🛡️ Anti-Nuke: straf teruggedraaid',
-        `Een geregistreerde Anti-Nuke-straf is hersteld.\n\n**Gebruiker:** ${u.tag || u.username} (\`${u.id}\`)\n**Straf:** ${record.type}\n**Herstelactie:** ${actionText}\n**Uitgevoerd door:** ${i.user.tag} (\`${i.user.id}\`)\n**DM aan gebruiker:** ${victimDm ? 'Verstuurd' : 'Mislukt (DM’s gesloten)'}`,
-        config.logColor);
-      const ownerResults = await dmAdmins(i.client, i.guild, { embeds: [ownerEmbed] }, true);
-      const ownerSent = ownerResults.filter((x) => x.ok).length;
-      const ownerFailed = ownerResults.length - ownerSent;
+      const menu = await punishmentMenu(i.client, c, i.user.id);
+      if (!menu.options.length) return i.reply({ content: 'Er zijn geen openstaande, geregistreerde Anti-Nuke-straffen om te herstellen.', flags: E });
       return i.reply({
-        content: `✅ Anti-Nuke-herstel uitgevoerd voor ${u}: **${actionText}**. ${victimDm ? 'DM naar gebruiker verstuurd.' : '⚠️ DM naar gebruiker mislukt.'}${invite ? ' Serveruitnodiging opgenomen in de DM.' : ''}\n📩 Owner/admin-DM's: **${ownerSent} verstuurd**, **${ownerFailed} mislukt**.`,
+        content: `Kies hieronder welke gestrafte gebruiker je wilt herstellen. Dit overzicht komt uit de opgeslagen Anti-Nuke-straffen en bevat dus ook gebruikers die momenteel verbannen zijn of niet meer in de server zitten.\n**${menu.options.length}** openstaande straf(fen).`,
+        components: menu.rows,
         flags: E,
       });
     }
@@ -171,4 +218,28 @@ commands.push({
   },
 });
 
-module.exports = { commands };
+
+const components = [
+  {
+    match: (id) => id.startsWith('antinuke-punish-restore:'),
+    async execute(i) {
+      const [, actor] = i.customId.split(':');
+      if (i.user.id !== actor) return i.reply({ content: 'Alleen degene die dit herstelmenu heeft geopend kan het gebruiken.', flags: E });
+      if (!allowed(i)) return i.reply({ content: '⛔ Je bent niet bevoegd om Anti-Nuke-straffen te herstellen.', flags: E });
+      return restorePunishment(i, i.values[0]);
+    },
+  },
+  {
+    match: (id) => id.startsWith('antinuke-punish-page:'),
+    async execute(i) {
+      const [, actor, pageText] = i.customId.split(':');
+      if (i.user.id !== actor) return i.reply({ content: 'Alleen degene die dit herstelmenu heeft geopend kan het gebruiken.', flags: E });
+      if (!allowed(i)) return i.reply({ content: '⛔ Je bent niet bevoegd om Anti-Nuke-straffen te herstellen.', flags: E });
+      const menu = await punishmentMenu(i.client, cfg(), actor, Number(pageText) || 0);
+      if (!menu.options.length) return i.update({ content: 'Er zijn geen openstaande Anti-Nuke-straffen meer.', components: [] });
+      return i.update({ content: `Kies hieronder welke gestrafte gebruiker je wilt herstellen. **${menu.options.length}** openstaande straf(fen).`, components: menu.rows });
+    },
+  },
+];
+
+module.exports = { commands, components };
